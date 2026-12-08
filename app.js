@@ -123,10 +123,18 @@ async function addQueueItem(e) {
     }
 
     try {
-        // Берем ВСЕ записи этого типа (без сортировки)
+        // Берем ВСЕ записи этого типа
         const snapshot = await db.collection('queue').where('type', '==', type).get();
-        // Новый порядковый номер = количество существующих записей + 1
-        const nextOrder = snapshot.size + 1; 
+        
+        // Ищем максимальный sort_order среди существующих
+        let maxOrder = 0;
+        snapshot.forEach(doc => {
+            const currentOrder = doc.data().sort_order || 0;
+            if (currentOrder > maxOrder) maxOrder = currentOrder;
+        });
+        
+        // Новый номер = максимальный + 1
+        const nextOrder = maxOrder + 1;
         
 
         await db.collection('queue').add({
