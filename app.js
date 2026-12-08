@@ -73,8 +73,12 @@ async function refreshUI() {
 // Загрузка игроков из Firebase (коллекция players)
 async function loadPlayers() {
     try {
-        const snapshot = await db.collection('players').orderBy('name').get();
+        // Убрали orderBy('name') на стороне базы, чтобы не было проблем с регистром
+        const snapshot = await db.collection('players').get(); 
         playersList = snapshot.docs.map(doc => doc.data().name);
+        
+        // Сортируем по алфавиту без учета регистра
+        playersList.sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
     } catch (error) {
         console.error("Ошибка загрузки игроков:", error);
     }
@@ -110,7 +114,7 @@ async function addQueueItem(e) {
 
     try {
         // Получаем максимальный sort_order для этого типа
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').limit(1).get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').limit(1).get();
         let nextOrder = 1;
         if (!snapshot.empty) {
             nextOrder = snapshot.docs[0].data().sort_order + 1;
@@ -144,7 +148,7 @@ async function addQueueItem(e) {
 // Загрузка очереди
 async function loadQueue() {
     try {
-        const snapshot = await db.collection('queue').orderBy('sort_order', 'desc').get();
+        const snapshot = await db.collection('queue').orderBy('sort_order', 'asc').get();
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
         const sectionStroyka = document.getElementById('queue-stroyka');
@@ -433,7 +437,7 @@ window.saveEdit = async function(rowId) {
 
 window.copyQueue = async function(type) {
     try {
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').get();
         if (snapshot.empty) {
             alert(`Список "${type}" пуст!`);
             return;
@@ -525,7 +529,7 @@ async function logHistory(event) {
 
 async function loadHistory() {
     try {
-        const snapshot = await db.collection('history').orderBy('created_at', 'desc').limit(100).get();
+        const snapshot = await db.collection('history').orderBy('created_at', 'asc').limit(100).get();
         
         const list = document.getElementById('history-list');
         if (snapshot.empty) {
@@ -576,11 +580,16 @@ window.filterSenderDropdown = function(val, rowId) {
 function renderSenderList(list, rowId, b5, b10, b15) {
     const dropdown = document.getElementById(`sender-dropdown-${rowId}`);
     let html = "";
-    if (list.length === 0) {
+    
+    // Сортируем отфильтрованный список без учета регистра
+    const sortedList = [...list].sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
+    
+    if (sortedList.length === 0) {
         html += '<div class="dropdown-item" style="color:#999; cursor:default;">Ничего не найдено</div>';
     } else {
-        html += list.map(p => `<div class="dropdown-item" onclick="selectSender('${rowId}', '${p.replace(/'/g, "\\'")}', ${b5}, ${b10}, ${b15})">${p}</div>`).join('');
+        html += sortedList.map(p => `<div class="dropdown-item" onclick="selectSender('${rowId}', '${p.replace(/'/g, "\\'")}', ${b5}, ${b10}, ${b15})">${p}</div>`).join('');
     }
+    
     dropdown.innerHTML = html;
     dropdown.classList.add('active');
 }
