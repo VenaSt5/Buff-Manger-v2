@@ -110,7 +110,7 @@ async function addQueueItem(e) {
 
     try {
         // Получаем максимальный sort_order для этого типа
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').limit(1).get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').limit(1).get();
         let nextOrder = 1;
         if (!snapshot.empty) {
             nextOrder = snapshot.docs[0].data().sort_order + 1;
@@ -144,7 +144,7 @@ async function addQueueItem(e) {
 // Загрузка очереди
 async function loadQueue() {
     try {
-        const snapshot = await db.collection('queue').orderBy('sort_order', 'asc').get();
+        const snapshot = await db.collection('queue').orderBy('sort_order', 'desc').get();
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
         const sectionStroyka = document.getElementById('queue-stroyka');
@@ -433,7 +433,7 @@ window.saveEdit = async function(rowId) {
 
 window.copyQueue = async function(type) {
     try {
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').get();
         if (snapshot.empty) {
             alert(`Список "${type}" пуст!`);
             return;
@@ -525,7 +525,7 @@ async function logHistory(event) {
 
 async function loadHistory() {
     try {
-        const snapshot = await db.collection('history').orderBy('created_at', 'asc').limit(100).get();
+        const snapshot = await db.collection('history').orderBy('created_at', 'desc').limit(100).get();
         
         const list = document.getElementById('history-list');
         if (snapshot.empty) {
