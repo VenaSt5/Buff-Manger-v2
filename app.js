@@ -78,19 +78,15 @@ async function loadPlayers() {
         
         // Сортируем: сначала английские буквы, потом русские
         playersList.sort((a, b) => {
-            // Проверяем первую букву (игнорируя регистр)
             const charA = a.trim().charAt(0).toLowerCase();
             const charB = b.trim().charAt(0).toLowerCase();
             
-            // Регулярное выражение для проверки: является ли буква английской (a-z)
             const isLatinA = /[a-z]/.test(charA);
             const isLatinB = /[a-z]/.test(charB);
             
-            // Если один на английском, а другой на русском
-            if (isLatinA && !isLatinB) return -1; // A идет первым
-            if (!isLatinA && isLatinB) return 1;  // B идет первым
+            if (isLatinA && !isLatinB) return -1;
+            if (!isLatinA && isLatinB) return 1;
             
-            // Если оба на одном языке, сортируем по алфавиту без учета регистра
             return a.localeCompare(b, undefined, { sensitivity: 'base' });
         });
     } catch (error) {
@@ -127,14 +123,12 @@ async function addQueueItem(e) {
     }
 
     try {
-        // Получаем максимальный sort_order для этого типа
         const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').limit(1).get();
         let nextOrder = 1;
         if (!snapshot.empty) {
             nextOrder = snapshot.docs[0].data().sort_order + 1;
         }
 
-        // Добавляем документ (Firebase сам сгенерирует ID)
         await db.collection('queue').add({
             player_name: playerName,
             type: type,
@@ -162,7 +156,8 @@ async function addQueueItem(e) {
 // Загрузка очереди
 async function loadQueue() {
     try {
-        const snapshot = await db.collection('queue').orderBy('sort_order', 'desc').get();
+        // Оставляем ASC для сортировки по порядку (1, 2, 3...)
+        const snapshot = await db.collection('queue').orderBy('sort_order', 'asc').get();
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
         const sectionStroyka = document.getElementById('queue-stroyka');
@@ -332,10 +327,8 @@ async function applyBuff(rowId, percent, delta) {
 
         const currentWho = row.sender_5 || row.sender_10 || row.sender_15 || "";
 
-        // Обновляем текущую строку
         await docRef.update({ [colBuff]: currentVal + delta });
 
-        // Обновляем другие задачи этого же игрока (того же типа)
         const otherSnapshot = await db.collection('queue')
             .where('player_name', '==', row.player_name)
             .where('type', '==', row.type)
@@ -351,7 +344,6 @@ async function applyBuff(rowId, percent, delta) {
         });
         await Promise.all(updates);
 
-        // Обновляем задачи того, кто скинул
         if (currentWho && currentWho !== row.player_name) {
             const senderSnapshot = await db.collection('queue')
                 .where('player_name', '==', currentWho)
@@ -451,53 +443,47 @@ window.saveEdit = async function(rowId) {
 
 window.copyQueue = async function(type) {
     try {
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').get();
         if (snapshot.empty) {
             alert(`Список "${type}" пуст!`);
             return;
         }
 
         let text = `${type === 'Стройка' ? 'Стройка' : 'Исследования'}\n\n`;
+        const markers = ['★']; // Вы можете добавить сюда другие символы, например ['★', '♠', '♥']
+        const data = snapshot.docs.map(doc => doc.data());
         
-    let text = `${type === 'Стройка' ? 'Стройка' : 'Исследования'}\n\n`;
-    
-    // Массив красивых значков для списка
-    const markers = ['★'];
-    
-    data.forEach((row, index) => {
-        // Выбираем значок по индексу. Если людей больше, чем значков, они пойдут по кругу
-        const marker = markers[index % markers.length]; 
-
-        const startDateTimeStr = `${row.start_date}T${row.start_time || '00:00:00'}`;
-        const startDate = new Date(startDateTimeStr);
-        const today = new Date();
-        
-        let diffMs = today - startDate;
-        if (diffMs < 0) diffMs = 0;
-        
-        let passedDays = diffMs / (1000 * 60 * 60 * 24);
-        
-        const b5 = row.buff_5 || 0;
-        const b10 = row.buff_10 || 0;
-        const b15 = row.buff_15 || 0;
-        
-        let remDays = Math.max(0, row.total_days - passedDays);
-        remDays = remDays * Math.pow(0.95, b5) * Math.pow(0.90, b10) * Math.pow(0.85, b15);
-        
-        const fullDays = Math.floor(remDays);
-        const remainingHours = Math.round((remDays - fullDays) * 24);
-        
-        let finalDays = fullDays;
-        let finalHours = remainingHours;
-        if (finalHours === 24) { finalDays += 1; finalHours = 0; }
-        
-        let timeStr = "";
-        if (finalDays > 0) timeStr += `${finalDays}дн. `;
-        if (finalHours > 0 || finalDays === 0) timeStr += `${finalHours}ч.`;
-        
-        // Вставляем значок вместо цифры
-        text += `${marker} ${row.player_name} — ${timeStr.trim()}\n`;
-    });
+        data.forEach((row, index) => {
+            const marker = markers[index % markers.length]; 
+            const startDateTimeStr = `${row.start_date}T${row.start_time || '00:00:00'}`;
+            const startDate = new Date(startDateTimeStr);
+            const today = new Date();
+            
+            let diffMs = today - startDate;
+            if (diffMs < 0) diffMs = 0;
+            
+            let passedDays = diffMs / (1000 * 60 * 60 * 24);
+            
+            const b5 = row.buff_5 || 0;
+            const b10 = row.buff_10 || 0;
+            const b15 = row.buff_15 || 0;
+            
+            let remDays = Math.max(0, row.total_days - passedDays);
+            remDays = remDays * Math.pow(0.95, b5) * Math.pow(0.90, b10) * Math.pow(0.85, b15);
+            
+            const fullDays = Math.floor(remDays);
+            const remainingHours = Math.round((remDays - fullDays) * 24);
+            
+            let finalDays = fullDays;
+            let finalHours = remainingHours;
+            if (finalHours === 24) { finalDays += 1; finalHours = 0; }
+            
+            let timeStr = "";
+            if (finalDays > 0) timeStr += `${finalDays}дн. `;
+            if (finalHours > 0 || finalDays === 0) timeStr += `${finalHours}ч.`;
+            
+            text += `${marker} ${row.player_name} — ${timeStr.trim()}\n`;
+        });
 
         await navigator.clipboard.writeText(text);
         showToast("Текст скопирован! Можно вставлять в чат.");
@@ -508,7 +494,6 @@ window.copyQueue = async function(type) {
 };
 
 function showToast(message) {
-    // ... (оставьте код showToast без изменений) ...
     const toast = document.createElement('div');
     toast.textContent = message;
     toast.style.position = 'fixed';
@@ -551,6 +536,7 @@ async function logHistory(event) {
 
 async function loadHistory() {
     try {
+        // Оставляем DESC для истории, чтобы новые события были сверху
         const snapshot = await db.collection('history').orderBy('created_at', 'desc').limit(100).get();
         
         const list = document.getElementById('history-list');
@@ -611,10 +597,9 @@ function renderSenderList(list, rowId, b5, b10, b15) {
         const isLatinA = /[a-z]/.test(charA);
         const isLatinB = /[a-z]/.test(charB);
         
-        if (isLatinA && !isLatinB) return -1; // Английские идут первыми
-        if (!isLatinA && isLatinB) return 1;  // Русские идут вторыми
+        if (isLatinA && !isLatinB) return -1;
+        if (!isLatinA && isLatinB) return 1;
         
-        // Если оба на одном языке, сортируем по алфавиту без учета регистра
         return a.localeCompare(b, undefined, { sensitivity: 'base' });
     });
     
@@ -688,7 +673,7 @@ async function saveNewOrder(container) {
     cards.forEach((card, index) => {
         const editBtn = card.querySelector('.action-btn');
         if (editBtn) {
-            const match = editBtn.getAttribute('onclick').match(/startEdit\('(.*?)'\)/); // Регулярка для строкового ID
+            const match = editBtn.getAttribute('onclick').match(/startEdit\('(.*?)'\)/);
             if (match) {
                 const id = match[1];
                 updates.push(db.collection('queue').doc(id).update({ sort_order: index + 1 }));
