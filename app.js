@@ -1,9 +1,5 @@
-// --- ВСТАВЬТЕ СЮДА ВАШИ ДАННЫЕ ИЗ SUPABASE ---
-const SUPABASE_URL = "https://bmehaloqprmtefkgnfuc.supabase.co"; 
-const SUPABASE_ANON_KEY = "sb_publishable_UArJchwbpqLyrET9014KDQ_oGjg6G2l";
-// ---------------------------------------------
-
-const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// --- ВАЖНО: Убедитесь, что в index.html вы добавили скрипты Firebase и firebaseConfig ---
+// Переменная db создается в index.html и доступна здесь глобально
 
 let playersList = [];
 let currentFilter = "Все";
@@ -48,12 +44,9 @@ async function init() {
     }
     
     document.addEventListener('click', (e) => {
-        // Закрываем главный список
         if (e.target !== searchInput && !dropdown.contains(e.target)) {
             dropdown.classList.remove('active');
         }
-        
-        // Закрываем списки в карточках
         if (!e.target.classList.contains('sender-input') && !e.target.closest('.sender-dropdown')) {
             document.querySelectorAll('.sender-dropdown').forEach(el => el.classList.remove('active'));
         }
@@ -77,12 +70,17 @@ async function refreshUI() {
     await Promise.all([loadPlayers(), loadQueue(), loadHistory()]);
 }
 
+// Загрузка игроков из Firebase (коллекция players)
 async function loadPlayers() {
-    const { data, error } = await db.from('players').select('name').order('name');
-    if (error) { console.error("Ошибка загрузки игроков:", error); return; }
-    playersList = data.map(p => p.name);
+    try {
+        const snapshot = await db.collection('players').orderBy('name').get();
+        playersList = snapshot.docs.map(doc => doc.data().name);
+    } catch (error) {
+        console.error("Ошибка загрузки игроков:", error);
+    }
 }
 
+// Добавление в очередь (коллекция queue)
 async function addQueueItem(e) {
     e.preventDefault();
     const type = document.querySelector('input[name="add-type"]:checked').value;
@@ -110,21 +108,26 @@ async function addQueueItem(e) {
         }
     }
 
-    const { data: maxOrderData } = await db.from('queue').select('sort_order').eq('type', type).order('sort_order', { ascending: false }).limit(1);
-    const nextOrder = maxOrderData && maxOrderData.length > 0 ? maxOrderData[0].sort_order + 1 : 1;
+    try {
+        // Получаем максимальный sort_order для этого типа
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').limit(1).get();
+        let nextOrder = 1;
+        if (!snapshot.empty) {
+            nextOrder = snapshot.docs[0].data().sort_order + 1;
+        }
 
-    const { error } = await db.from('queue').insert([{
-        player_name: playerName,
-        type: type,
-        start_date: start_date,
-        start_time: start_time,
-        total_days: days,
-        sort_order: nextOrder
-    }]);
+        // Добавляем документ (Firebase сам сгенерирует ID)
+        await db.collection('queue').add({
+            player_name: playerName,
+            type: type,
+            start_date: start_date,
+            start_time: start_time,
+            total_days: days,
+            sort_order: nextOrder,
+            buff_5: 0, buff_10: 0, buff_15: 0,
+            sender_5: null, sender_10: null, sender_15: null
+        });
 
-    if (error) {
-        alert("Ошибка добавления: " + error.message);
-    } else {
         document.getElementById('add-form').reset();
         document.querySelector('input[name="time-mode"][value="now"]').checked = true;
         toggleTimeInput();
@@ -133,63 +136,69 @@ async function addQueueItem(e) {
         
         await logHistory(`Добавлен(а) ${playerName} (${type}) на ${days} дн.`);
         await refreshUI();
+    } catch (error) {
+        alert("Ошибка добавления: " + error.message);
     }
 }
 
+// Загрузка очереди
 async function loadQueue() {
-    let query = db.from('queue').select('*').order('sort_order', { ascending: true });
-    const { data, error } = await query;
-    if (error) { console.error("Ошибка загрузки очереди:", error); return; }
+    try {
+        const snapshot = await db.collection('queue').orderBy('sort_order', 'asc').get();
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
-    const sectionStroyka = document.getElementById('queue-stroyka');
-    const sectionIssledovanie = document.getElementById('queue-issledovanie');
-    
-    if (currentFilter === "Стройка") {
-        sectionStroyka.style.display = 'block';
-        sectionIssledovanie.style.display = 'none';
-    } else if (currentFilter === "Исследования") {
-        sectionStroyka.style.display = 'none';
-        sectionIssledovanie.style.display = 'block';
-    } else {
-        sectionStroyka.style.display = 'block';
-        sectionIssledovanie.style.display = 'block';
-    }
-
-    const listStroyka = sectionStroyka.querySelector('.queue-list');
-    const listIssledovanie = sectionIssledovanie.querySelector('.queue-list');
-    
-    listStroyka.innerHTML = '';
-    listIssledovanie.innerHTML = '';
-
-    let hasStroyka = false;
-    let hasIssledovanie = false;
-    let stroykaCount = 0;
-    let issledovanieCount = 0;
-
-    data.forEach(row => {
-        let num = 0;
-        if (row.type === "Стройка") {
-            stroykaCount++;
-            num = stroykaCount;
-        } else {
-            issledovanieCount++;
-            num = issledovanieCount;
-        }
+        const sectionStroyka = document.getElementById('queue-stroyka');
+        const sectionIssledovanie = document.getElementById('queue-issledovanie');
         
-        const card = createCard(row, num); // <--- ИСПРАВЛЕНО: передаем num
-        if (row.type === "Стройка") {
-            listStroyka.appendChild(card);
-            hasStroyka = true;
-        } else if (row.type === "Исследование") {
-            listIssledovanie.appendChild(card);
-            hasIssledovanie = true;
+        if (currentFilter === "Стройка") {
+            sectionStroyka.style.display = 'block';
+            sectionIssledovanie.style.display = 'none';
+        } else if (currentFilter === "Исследования") {
+            sectionStroyka.style.display = 'none';
+            sectionIssledovanie.style.display = 'block';
+        } else {
+            sectionStroyka.style.display = 'block';
+            sectionIssledovanie.style.display = 'block';
         }
-    });
 
-    if (!hasStroyka) listStroyka.innerHTML = '<p class="empty-text">Нет активных строек.</p>';
-    if (!hasIssledovanie) listIssledovanie.innerHTML = '<p class="empty-text">Нет активных исследований.</p>';
-    
-    initDragAndDrop();
+        const listStroyka = sectionStroyka.querySelector('.queue-list');
+        const listIssledovanie = sectionIssledovanie.querySelector('.queue-list');
+        
+        listStroyka.innerHTML = '';
+        listIssledovanie.innerHTML = '';
+
+        let hasStroyka = false;
+        let hasIssledovanie = false;
+        let stroykaCount = 0;
+        let issledovanieCount = 0;
+
+        data.forEach(row => {
+            let num = 0;
+            if (row.type === "Стройка") {
+                stroykaCount++;
+                num = stroykaCount;
+            } else {
+                issledovanieCount++;
+                num = issledovanieCount;
+            }
+            
+            const card = createCard(row, num);
+            if (row.type === "Стройка") {
+                listStroyka.appendChild(card);
+                hasStroyka = true;
+            } else if (row.type === "Исследование") {
+                listIssledovanie.appendChild(card);
+                hasIssledovanie = true;
+            }
+        });
+
+        if (!hasStroyka) listStroyka.innerHTML = '<p class="empty-text">Нет активных строек.</p>';
+        if (!hasIssledovanie) listIssledovanie.innerHTML = '<p class="empty-text">Нет активных исследований.</p>';
+        
+        initDragAndDrop();
+    } catch (error) {
+        console.error("Ошибка загрузки очереди:", error);
+    }
 }
 
 function createCard(row, num) {
@@ -210,7 +219,7 @@ function createCard(row, num) {
             </div>
             <div class="edit-row" style="justify-content: flex-end; margin-top: 6px;">
                 <button class="btn-cancel" onclick="cancelEdit()">Отмена</button>
-                <button class="btn-save" onclick="saveEdit(${row.id})">Сохранить</button>
+                <button class="btn-save" onclick="saveEdit('${row.id}')">Сохранить</button>
             </div>
         `;
         return div;
@@ -255,8 +264,8 @@ function createCard(row, num) {
                 <span class="status-badge ${statusClass}">${statusText}</span>
             </div>
             <div>
-                <button class="action-btn" onclick="startEdit(${row.id})" title="Редактировать">✏️</button>
-                <button class="action-btn" onclick="deleteRow(${row.id}, '${row.player_name.replace(/'/g, "\\'")}')" title="Удалить">🗑️</button>
+                <button class="action-btn" onclick="startEdit('${row.id}')" title="Редактировать">✏️</button>
+                <button class="action-btn" onclick="deleteRow('${row.id}', '${row.player_name.replace(/'/g, "\\'")}')" title="Удалить">🗑️</button>
             </div>
         </div>
         
@@ -272,11 +281,12 @@ function createCard(row, num) {
             
             <div class="sender-wrapper">
                 <input type="text" class="sender-input" id="sender-search-${row.id}" value="${currentWho}" placeholder="Кто скинул" autocomplete="off" 
-                    onfocus="openSenderDropdown(${row.id}, ${b5}, ${b10}, ${b15})" 
-                    oninput="filterSenderDropdown(this.value, ${row.id})">
-                <button class="clear-btn" onclick="clearSender(${row.id})">X</button>
+                    onfocus="openSenderDropdown('${row.id}', ${b5}, ${b10}, ${b15})" 
+                    oninput="filterSenderDropdown(this.value, '${row.id}')">
+                <button class="clear-btn" onclick="clearSender('${row.id}')">X</button>
                 <div id="sender-dropdown-${row.id}" class="sender-dropdown dropdown-list"></div>
             </div>
+        </div>
     `;
     return div;
 }
@@ -284,65 +294,81 @@ function createCard(row, num) {
 function createBuffGroup(percent, count, rowId) {
     return `
         <div class="buff-btn-group">
-            <button onclick="applyBuff(${rowId}, '${percent}', 1)">${percent}% - ${count}</button>
-            <button class="minus" onclick="applyBuff(${rowId}, '${percent}', -1)">-</button>
+            <button onclick="applyBuff('${rowId}', '${percent}', 1)">${percent}% - ${count}</button>
+            <button class="minus" onclick="applyBuff('${rowId}', '${percent}', -1)">-</button>
         </div>
     `;
 }
 
+// Применение бафа (Firebase версия)
 async function applyBuff(rowId, percent, delta) {
-    const { data: row, error: fetchErr } = await db.from('queue').select('*').eq('id', rowId).single();
-    if (fetchErr || !row) return;
-
-    const colBuff = `buff_${percent}`;
-    const currentVal = row[colBuff] || 0;
-    if (delta < 0 && currentVal <= 0) return;
-
-    const currentWho = row.sender_5 || row.sender_10 || row.sender_15 || "";
-
-    await db.from('queue').update({ [colBuff]: currentVal + delta }).eq('id', rowId);
-
-    const { data: otherRows } = await db.from('queue').select('*')
-        .eq('player_name', row.player_name).eq('type', row.type).neq('id', rowId);
-    
-    if (otherRows) {
-        for (let oRow of otherRows) {
-            const oVal = oRow[colBuff] || 0;
-            if (delta < 0 && oVal <= 0) continue;
-            await db.from('queue').update({ [colBuff]: oVal + delta }).eq('id', oRow.id);
-        }
-    }
-
-    if (currentWho && currentWho !== row.player_name) {
-        const { data: senderRows } = await db.from('queue').select('*')
-            .eq('player_name', currentWho).eq('type', row.type);
+    try {
+        const docRef = db.collection('queue').doc(rowId);
+        const doc = await docRef.get();
+        if (!doc.exists) return;
         
-        if (senderRows) {
-            for (let sRow of senderRows) {
-                const sVal = sRow[colBuff] || 0;
-                if (delta < 0 && sVal <= 0) continue;
-                await db.from('queue').update({ [colBuff]: sVal + delta }).eq('id', sRow.id);
+        const row = doc.data();
+        const colBuff = `buff_${percent}`;
+        const currentVal = row[colBuff] || 0;
+        if (delta < 0 && currentVal <= 0) return;
+
+        const currentWho = row.sender_5 || row.sender_10 || row.sender_15 || "";
+
+        // Обновляем текущую строку
+        await docRef.update({ [colBuff]: currentVal + delta });
+
+        // Обновляем другие задачи этого же игрока (того же типа)
+        const otherSnapshot = await db.collection('queue')
+            .where('player_name', '==', row.player_name)
+            .where('type', '==', row.type)
+            .get();
+            
+        const updates = [];
+        otherSnapshot.forEach(oDoc => {
+            if (oDoc.id !== rowId) {
+                const oVal = oDoc.data()[colBuff] || 0;
+                if (delta < 0 && oVal <= 0) return;
+                updates.push(oDoc.ref.update({ [colBuff]: oVal + delta }));
+            }
+        });
+        await Promise.all(updates);
+
+        // Обновляем задачи того, кто скинул
+        if (currentWho && currentWho !== row.player_name) {
+            const senderSnapshot = await db.collection('queue')
+                .where('player_name', '==', currentWho)
+                .where('type', '==', row.type)
+                .get();
+            
+            const senderUpdates = [];
+            senderSnapshot.forEach(sDoc => {
+                const sVal = sDoc.data()[colBuff] || 0;
+                if (delta < 0 && sVal <= 0) return;
+                senderUpdates.push(sDoc.ref.update({ [colBuff]: sVal + delta }));
+            });
+            await Promise.all(senderUpdates);
+        }
+
+        let logMsg = "";
+        if (currentWho) {
+            if (delta > 0) {
+                logMsg = `${row.player_name} получил(а) ${percent}% от ${currentWho}`;
+            } else {
+                logMsg = `${row.player_name} потерял(а) ${percent}% от ${currentWho}`;
+            }
+        } else {
+            if (delta > 0) {
+                logMsg = `${row.player_name} получил(а) ${percent}%`;
+            } else {
+                logMsg = `${row.player_name} потерял(а) ${percent}%`;
             }
         }
+        
+        await logHistory(logMsg);
+        await refreshUI();
+    } catch (error) {
+        console.error("Ошибка при применении бафа:", error);
     }
-
-    let logMsg = "";
-    if (currentWho) {
-        if (delta > 0) {
-            logMsg = `${row.player_name} получил(а) ${percent}% от ${currentWho}`;
-        } else {
-            logMsg = `${row.player_name} потерял(а) ${percent}% от ${currentWho}`;
-        }
-    } else {
-        if (delta > 0) {
-            logMsg = `${row.player_name} получил(а) ${percent}%`;
-        } else {
-            logMsg = `${row.player_name} потерял(а) ${percent}%`;
-        }
-    }
-    
-    await logHistory(logMsg);
-    await refreshUI();
 }
 
 async function updateSender(rowId, newWho, b5, b10, b15) {
@@ -352,13 +378,13 @@ async function updateSender(rowId, newWho, b5, b10, b15) {
     if (b15 > 0) updateData['sender_15'] = newWho || null;
     
     if (Object.keys(updateData).length > 0) {
-        await db.from('queue').update(updateData).eq('id', rowId);
+        await db.collection('queue').doc(rowId).update(updateData);
         await loadQueue();
     }
 }
 
 async function clearSender(rowId) {
-    await db.from('queue').update({ sender_5: null, sender_10: null, sender_15: null }).eq('id', rowId);
+    await db.collection('queue').doc(rowId).update({ sender_5: null, sender_10: null, sender_15: null });
     await loadQueue();
 }
 
@@ -383,84 +409,80 @@ window.saveEdit = async function(rowId) {
         return;
     }
 
-    const { data: oldRow } = await db.from('queue').select('player_name').eq('id', rowId).single();
-    const oldName = oldRow ? oldRow.player_name : "Неизвестно";
+    try {
+        const docRef = db.collection('queue').doc(rowId);
+        const doc = await docRef.get();
+        const oldName = doc.exists ? doc.data().player_name : "Неизвестно";
 
-    const { error } = await db.from('queue').update({
-        player_name: newName,
-        start_date: newDate,
-        start_time: newTime,
-        total_days: newDays
-    }).eq('id', rowId);
+        await docRef.update({
+            player_name: newName,
+            start_date: newDate,
+            start_time: newTime,
+            total_days: newDays
+        });
 
-    if (error) {
-        alert("Ошибка при сохранении: " + error.message);
-    } else {
         editingRowId = null;
         let logMsg = `Изменен(а) ${oldName}`;
         if (oldName !== newName) logMsg += ` -> ${newName}`;
         await logHistory(logMsg);
         await refreshUI();
+    } catch (error) {
+        alert("Ошибка при сохранении: " + error.message);
     }
 };
 
 window.copyQueue = async function(type) {
-    // ИСПРАВЛЕНО: сортируем по sort_order, чтобы список совпадал с экраном
-    let query = db.from('queue').select('*').eq('type', type).order('sort_order', { ascending: true });
-    const { data, error } = await query;
-    
-    if (error) {
-        alert("Ошибка при получении списка: " + error.message);
-        return;
-    }
-
-    if (data.length === 0) {
-        alert(`Список "${type}" пуст!`);
-        return;
-    }
-
-    let text = `${type === 'Стройка' ? 'Стройка' : 'Исследования'}\n\n`;
-    
-    data.forEach((row, index) => {
-        const startDateTimeStr = `${row.start_date}T${row.start_time || '00:00:00'}`;
-        const startDate = new Date(startDateTimeStr);
-        const today = new Date();
-        
-        let diffMs = today - startDate;
-        if (diffMs < 0) diffMs = 0;
-        
-        let passedDays = diffMs / (1000 * 60 * 60 * 24);
-        
-        const b5 = row.buff_5 || 0;
-        const b10 = row.buff_10 || 0;
-        const b15 = row.buff_15 || 0;
-        
-        let remDays = Math.max(0, row.total_days - passedDays);
-        remDays = remDays * Math.pow(0.95, b5) * Math.pow(0.90, b10) * Math.pow(0.85, b15);
-        
-        const fullDays = Math.floor(remDays);
-        const remainingHours = Math.round((remDays - fullDays) * 24);
-        
-        let finalDays = fullDays;
-        let finalHours = remainingHours;
-        if (finalHours === 24) { finalDays += 1; finalHours = 0; }
-        
-        let timeStr = "";
-        if (finalDays > 0) timeStr += `${finalDays}дн. `;
-        if (finalHours > 0 || finalDays === 0) timeStr += `${finalHours}ч.`;
-        
-        text += `${index + 1}. ${row.player_name} — ${timeStr.trim()}\n`;
-    });
-
     try {
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').get();
+        if (snapshot.empty) {
+            alert(`Список "${type}" пуст!`);
+            return;
+        }
+
+        let text = `${type === 'Стройка' ? 'Стройка' : 'Исследования'}\n\n`;
+        
+        snapshot.forEach((doc, index) => {
+            const row = doc.data();
+            const startDateTimeStr = `${row.start_date}T${row.start_time || '00:00:00'}`;
+            const startDate = new Date(startDateTimeStr);
+            const today = new Date();
+            
+            let diffMs = today - startDate;
+            if (diffMs < 0) diffMs = 0;
+            
+            let passedDays = diffMs / (1000 * 60 * 60 * 24);
+            
+            const b5 = row.buff_5 || 0;
+            const b10 = row.buff_10 || 0;
+            const b15 = row.buff_15 || 0;
+            
+            let remDays = Math.max(0, row.total_days - passedDays);
+            remDays = remDays * Math.pow(0.95, b5) * Math.pow(0.90, b10) * Math.pow(0.85, b15);
+            
+            const fullDays = Math.floor(remDays);
+            const remainingHours = Math.round((remDays - fullDays) * 24);
+            
+            let finalDays = fullDays;
+            let finalHours = remainingHours;
+            if (finalHours === 24) { finalDays += 1; finalHours = 0; }
+            
+            let timeStr = "";
+            if (finalDays > 0) timeStr += `${finalDays}дн. `;
+            if (finalHours > 0 || finalDays === 0) timeStr += `${finalHours}ч.`;
+            
+            text += `${index + 1}. ${row.player_name} — ${timeStr.trim()}\n`;
+        });
+
         await navigator.clipboard.writeText(text);
         showToast("Текст скопирован! Можно вставлять в чат.");
     } catch (err) {
-        prompt("Браузер не смог скопировать автоматически. Скопируйте вручную:", text);
+        console.error(err);
+        alert("Ошибка при копировании.");
     }
 };
 
 function showToast(message) {
+    // ... (оставьте код showToast без изменений) ...
     const toast = document.createElement('div');
     toast.textContent = message;
     toast.style.position = 'fixed';
@@ -485,79 +507,66 @@ function showToast(message) {
 }
 
 async function deleteRow(rowId, playerName) {
-    await db.from('queue').delete().eq('id', rowId);
+    await db.collection('queue').doc(rowId).delete();
     await logHistory(`Удален(а) ${playerName}`);
     await refreshUI();
 }
 
 async function logHistory(event) {
-    const { error } = await db.from('history').insert([{ event: event }]);
-    if (error) console.error("Ошибка записи в историю:", error);
+    try {
+        await db.collection('history').add({
+            event: event,
+            created_at: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (error) {
+        console.error("Ошибка записи в историю:", error);
+    }
 }
 
 async function loadHistory() {
-    const { data, error } = await db.from('history').select('*').order('id', { ascending: false }).limit(100);
-    if (error) { console.error("Ошибка истории:", error); return; }
-    
-    const list = document.getElementById('history-list');
-    if (!data || data.length === 0) {
-        list.innerHTML = '<p class="empty-text">История пуста.</p>';
-        return;
+    try {
+        const snapshot = await db.collection('history').orderBy('created_at', 'desc').limit(100).get();
+        
+        const list = document.getElementById('history-list');
+        if (snapshot.empty) {
+            list.innerHTML = '<p class="empty-text">История пуста.</p>';
+            return;
+        }
+        
+        list.innerHTML = snapshot.docs.map(doc => {
+            const h = doc.data();
+            let dateObj = h.created_at ? h.created_at.toDate() : new Date();
+            
+            const optionsDate = { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric' };
+            const optionsTime = { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', second: '2-digit' };
+            
+            let dateString = dateObj.toLocaleDateString('ru-RU', optionsDate);
+            let timeString = dateObj.toLocaleTimeString('ru-RU', optionsTime);
+            
+            return `<p><span style="color:#9ca3af; font-size:0.75rem;">[${dateString} ${timeString}]</span> ${h.event}</p>`;
+        }).join('');
+    } catch (error) {
+        console.error("Ошибка истории:", error);
     }
-    
-    list.innerHTML = data.map(h => {
-        let rawDate = h.created_at;
-        if (rawDate && !rawDate.endsWith('Z') && !rawDate.includes('+')) {
-            rawDate += 'Z';
-        }
-        const dateObj = new Date(rawDate);
-        
-        const optionsDate = { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric' };
-        const optionsTime = { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', second: '2-digit' };
-        
-        let dateString, timeString;
-        try {
-            dateString = dateObj.toLocaleDateString('ru-RU', optionsDate);
-            timeString = dateObj.toLocaleTimeString('ru-RU', optionsTime);
-        } catch (e) {
-            const mskDate = new Date(dateObj.getTime() + (3 * 60 * 60 * 1000));
-            dateString = mskDate.toLocaleDateString('ru-RU');
-            timeString = mskDate.toLocaleTimeString('ru-RU', { hour12: false });
-        }
-        
-        return `<p><span style="color:#9ca3af; font-size:0.75rem;">[${dateString} ${timeString}]</span> ${h.event}</p>`;
-    }).join('');
 }
 
 // --- ЛОГИКА ВЫПАДАЮЩЕГО СПИСКА "КТО СКИНУЛ" ---
 
 window.openSenderDropdown = function(rowId, b5, b10, b15) {
-    // Закрываем все другие открытые списки
     document.querySelectorAll('.sender-dropdown').forEach(el => el.classList.remove('active'));
-    
-    const dropdown = document.getElementById(`sender-dropdown-${rowId}`);
     const input = document.getElementById(`sender-search-${rowId}`);
-    
-    // Если в поле уже введено имя, сбрасываем его при фокусе для удобства поиска
-    if (input.value) {
-        input.value = "";
-    }
-    
+    if (input.value) input.value = "";
     renderSenderList(playersList, rowId, b5, b10, b15);
 };
 
 window.filterSenderDropdown = function(val, rowId) {
-    const dropdown = document.getElementById(`sender-dropdown-${rowId}`);
-    if (!dropdown) return;
-    
-    // Достаем b5, b10, b15 из атрибутов onfocus (немного костыльно, но работает)
-    const onfocusStr = document.getElementById(`sender-search-${rowId}`).getAttribute('onfocus');
-    const match = onfocusStr.match(/openSenderDropdown\((\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)/);
+    const input = document.getElementById(`sender-search-${rowId}`);
+    if (!input) return;
+    const onfocusStr = input.getAttribute('onfocus');
+    const match = onfocusStr.match(/openSenderDropdown\('.*?',\s*(\d+),\s*(\d+),\s*(\d+)\)/);
     
     let b5 = 0, b10 = 0, b15 = 0;
-    if (match) {
-        b5 = match[2]; b10 = match[3]; b15 = match[4];
-    }
+    if (match) { b5 = match[1]; b10 = match[2]; b15 = match[3]; }
 
     const lowerVal = val.toLowerCase();
     const filtered = playersList.filter(p => p.toLowerCase().includes(lowerVal));
@@ -566,16 +575,12 @@ window.filterSenderDropdown = function(val, rowId) {
 
 function renderSenderList(list, rowId, b5, b10, b15) {
     const dropdown = document.getElementById(`sender-dropdown-${rowId}`);
-    
-    // Добавляем пункт для очистки
     let html = "";
-    
     if (list.length === 0) {
         html += '<div class="dropdown-item" style="color:#999; cursor:default;">Ничего не найдено</div>';
     } else {
-        html += list.map(p => `<div class="dropdown-item" onclick="selectSender(${rowId}, '${p.replace(/'/g, "\\'")}', ${b5}, ${b10}, ${b15})">${p}</div>`).join('');
+        html += list.map(p => `<div class="dropdown-item" onclick="selectSender('${rowId}', '${p.replace(/'/g, "\\'")}', ${b5}, ${b10}, ${b15})">${p}</div>`).join('');
     }
-    
     dropdown.innerHTML = html;
     dropdown.classList.add('active');
 }
@@ -583,8 +588,6 @@ function renderSenderList(list, rowId, b5, b10, b15) {
 window.selectSender = function(rowId, name, b5, b10, b15) {
     document.getElementById(`sender-search-${rowId}`).value = name;
     document.getElementById(`sender-dropdown-${rowId}`).classList.remove('active');
-    
-    // Вызываем вашу старую функцию обновления
     updateSender(rowId, name, b5, b10, b15);
 };
 
@@ -609,14 +612,10 @@ function initDragAndDrop() {
         card.addEventListener('dragover', (e) => {
             e.preventDefault(); 
             e.dataTransfer.dropEffect = 'move';
-            if (card !== draggedCard) {
-                card.classList.add('drag-over');
-            }
+            if (card !== draggedCard) card.classList.add('drag-over');
         });
 
-        card.addEventListener('dragleave', () => {
-            card.classList.remove('drag-over');
-        });
+        card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
 
         card.addEventListener('drop', async (e) => {
             e.preventDefault();
@@ -646,18 +645,15 @@ async function saveNewOrder(container) {
     cards.forEach((card, index) => {
         const editBtn = card.querySelector('.action-btn');
         if (editBtn) {
-            const match = editBtn.getAttribute('onclick').match(/startEdit\((\d+)\)/);
+            const match = editBtn.getAttribute('onclick').match(/startEdit\('(.*?)'\)/); // Регулярка для строкового ID
             if (match) {
-                const id = parseInt(match[1]);
-                updates.push({ id: id, sort_order: index + 1 });
+                const id = match[1];
+                updates.push(db.collection('queue').doc(id).update({ sort_order: index + 1 }));
             }
         }
     });
 
-    for (let update of updates) {
-        await db.from('queue').update({ sort_order: update.sort_order }).eq('id', update.id);
-    }
-    
+    await Promise.all(updates);
     await loadQueue();
 }
 
