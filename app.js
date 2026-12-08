@@ -123,11 +123,11 @@ async function addQueueItem(e) {
     }
 
     try {
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').limit(1).get();
-        let nextOrder = 1;
-        if (!snapshot.empty) {
-            nextOrder = snapshot.docs[0].data().sort_order + 1;
-        }
+        // Берем ВСЕ записи этого типа (без сортировки)
+        const snapshot = await db.collection('queue').where('type', '==', type).get();
+        // Новый порядковый номер = количество существующих записей + 1
+        const nextOrder = snapshot.size + 1; 
+        
 
         await db.collection('queue').add({
             player_name: playerName,
@@ -156,9 +156,30 @@ async function addQueueItem(e) {
 // Загрузка очереди
 async function loadQueue() {
     try {
-        // Оставляем ASC для сортировки по порядку (1, 2, 3...)
-        const snapshot = await db.collection('queue').orderBy('sort_order', 'asc').get();
-        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        // Читаем ВСЕ документы БЕЗ orderBy (чтобы не требовать индекс)
+        const snapshot = await db.collection('queue').get();
+        
+        // Преобразуем в массив
+        let data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+
+        // Сортируем массив в JavaScript по sort_order
+        data.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
+        // Пересчитываем номера (1, 2, 3...) и обновляем базу, если есть дыры
+        const updatePromises = [];
+        data.forEach((row, index) => {
+            const newOrder = index + 1;
+            if (row.sort_order !== newOrder) {
+                row.sort_order = newOrder; // Обновляем локально для отрисовки
+                // Обновляем в базе (асинхронно, не блокируя интерфейс)
+                updatePromises.push(db.collection('queue').doc(row.id).update({ sort_order: newOrder }));
+            }
+        });
+        
+        // Ждем завершения обновлений в базе (можно не ждать, но так надежнее)
+        if (updatePromises.length > 0) {
+            await Promise.all(updatePromises);
+        }
 
         const sectionStroyka = document.getElementById('queue-stroyka');
         const sectionIssledovanie = document.getElementById('queue-issledovanie');
