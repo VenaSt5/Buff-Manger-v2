@@ -73,12 +73,26 @@ async function refreshUI() {
 // Загрузка игроков из Firebase (коллекция players)
 async function loadPlayers() {
     try {
-        // Убрали orderBy('name') на стороне базы, чтобы не было проблем с регистром
         const snapshot = await db.collection('players').get(); 
         playersList = snapshot.docs.map(doc => doc.data().name);
         
-        // Сортируем по алфавиту без учета регистра
-        playersList.sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
+        // Сортируем: сначала английские буквы, потом русские
+        playersList.sort((a, b) => {
+            // Проверяем первую букву (игнорируя регистр)
+            const charA = a.trim().charAt(0).toLowerCase();
+            const charB = b.trim().charAt(0).toLowerCase();
+            
+            // Регулярное выражение для проверки: является ли буква английской (a-z)
+            const isLatinA = /[a-z]/.test(charA);
+            const isLatinB = /[a-z]/.test(charB);
+            
+            // Если один на английском, а другой на русском
+            if (isLatinA && !isLatinB) return -1; // A идет первым
+            if (!isLatinA && isLatinB) return 1;  // B идет первым
+            
+            // Если оба на одном языке, сортируем по алфавиту без учета регистра
+            return a.localeCompare(b, undefined, { sensitivity: 'base' });
+        });
     } catch (error) {
         console.error("Ошибка загрузки игроков:", error);
     }
@@ -114,7 +128,7 @@ async function addQueueItem(e) {
 
     try {
         // Получаем максимальный sort_order для этого типа
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').limit(1).get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').limit(1).get();
         let nextOrder = 1;
         if (!snapshot.empty) {
             nextOrder = snapshot.docs[0].data().sort_order + 1;
@@ -148,7 +162,7 @@ async function addQueueItem(e) {
 // Загрузка очереди
 async function loadQueue() {
     try {
-        const snapshot = await db.collection('queue').orderBy('sort_order', 'asc').get();
+        const snapshot = await db.collection('queue').orderBy('sort_order', 'desc').get();
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
         const sectionStroyka = document.getElementById('queue-stroyka');
@@ -437,7 +451,7 @@ window.saveEdit = async function(rowId) {
 
 window.copyQueue = async function(type) {
     try {
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').get();
         if (snapshot.empty) {
             alert(`Список "${type}" пуст!`);
             return;
@@ -445,37 +459,45 @@ window.copyQueue = async function(type) {
 
         let text = `${type === 'Стройка' ? 'Стройка' : 'Исследования'}\n\n`;
         
-        snapshot.forEach((doc, index) => {
-            const row = doc.data();
-            const startDateTimeStr = `${row.start_date}T${row.start_time || '00:00:00'}`;
-            const startDate = new Date(startDateTimeStr);
-            const today = new Date();
-            
-            let diffMs = today - startDate;
-            if (diffMs < 0) diffMs = 0;
-            
-            let passedDays = diffMs / (1000 * 60 * 60 * 24);
-            
-            const b5 = row.buff_5 || 0;
-            const b10 = row.buff_10 || 0;
-            const b15 = row.buff_15 || 0;
-            
-            let remDays = Math.max(0, row.total_days - passedDays);
-            remDays = remDays * Math.pow(0.95, b5) * Math.pow(0.90, b10) * Math.pow(0.85, b15);
-            
-            const fullDays = Math.floor(remDays);
-            const remainingHours = Math.round((remDays - fullDays) * 24);
-            
-            let finalDays = fullDays;
-            let finalHours = remainingHours;
-            if (finalHours === 24) { finalDays += 1; finalHours = 0; }
-            
-            let timeStr = "";
-            if (finalDays > 0) timeStr += `${finalDays}дн. `;
-            if (finalHours > 0 || finalDays === 0) timeStr += `${finalHours}ч.`;
-            
-            text += `${index + 1}. ${row.player_name} — ${timeStr.trim()}\n`;
-        });
+    let text = `${type === 'Стройка' ? 'Стройка' : 'Исследования'}\n\n`;
+    
+    // Массив красивых значков для списка
+    const markers = ['★'];
+    
+    data.forEach((row, index) => {
+        // Выбираем значок по индексу. Если людей больше, чем значков, они пойдут по кругу
+        const marker = markers[index % markers.length]; 
+
+        const startDateTimeStr = `${row.start_date}T${row.start_time || '00:00:00'}`;
+        const startDate = new Date(startDateTimeStr);
+        const today = new Date();
+        
+        let diffMs = today - startDate;
+        if (diffMs < 0) diffMs = 0;
+        
+        let passedDays = diffMs / (1000 * 60 * 60 * 24);
+        
+        const b5 = row.buff_5 || 0;
+        const b10 = row.buff_10 || 0;
+        const b15 = row.buff_15 || 0;
+        
+        let remDays = Math.max(0, row.total_days - passedDays);
+        remDays = remDays * Math.pow(0.95, b5) * Math.pow(0.90, b10) * Math.pow(0.85, b15);
+        
+        const fullDays = Math.floor(remDays);
+        const remainingHours = Math.round((remDays - fullDays) * 24);
+        
+        let finalDays = fullDays;
+        let finalHours = remainingHours;
+        if (finalHours === 24) { finalDays += 1; finalHours = 0; }
+        
+        let timeStr = "";
+        if (finalDays > 0) timeStr += `${finalDays}дн. `;
+        if (finalHours > 0 || finalDays === 0) timeStr += `${finalHours}ч.`;
+        
+        // Вставляем значок вместо цифры
+        text += `${marker} ${row.player_name} — ${timeStr.trim()}\n`;
+    });
 
         await navigator.clipboard.writeText(text);
         showToast("Текст скопирован! Можно вставлять в чат.");
@@ -529,7 +551,7 @@ async function logHistory(event) {
 
 async function loadHistory() {
     try {
-        const snapshot = await db.collection('history').orderBy('created_at', 'asc').limit(100).get();
+        const snapshot = await db.collection('history').orderBy('created_at', 'desc').limit(100).get();
         
         const list = document.getElementById('history-list');
         if (snapshot.empty) {
@@ -581,8 +603,20 @@ function renderSenderList(list, rowId, b5, b10, b15) {
     const dropdown = document.getElementById(`sender-dropdown-${rowId}`);
     let html = "";
     
-    // Сортируем отфильтрованный список без учета регистра
-    const sortedList = [...list].sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
+    // Сортируем список: сначала английские, потом русские
+    const sortedList = [...list].sort((a, b) => {
+        const charA = a.trim().charAt(0).toLowerCase();
+        const charB = b.trim().charAt(0).toLowerCase();
+        
+        const isLatinA = /[a-z]/.test(charA);
+        const isLatinB = /[a-z]/.test(charB);
+        
+        if (isLatinA && !isLatinB) return -1; // Английские идут первыми
+        if (!isLatinA && isLatinB) return 1;  // Русские идут вторыми
+        
+        // Если оба на одном языке, сортируем по алфавиту без учета регистра
+        return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
     
     if (sortedList.length === 0) {
         html += '<div class="dropdown-item" style="color:#999; cursor:default;">Ничего не найдено</div>';
