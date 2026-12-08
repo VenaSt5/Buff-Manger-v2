@@ -123,7 +123,7 @@ async function addQueueItem(e) {
     }
 
     try {
-        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'desc').limit(1).get();
+        const snapshot = await db.collection('queue').where('type', '==', type).orderBy('sort_order', 'asc').limit(1).get();
         let nextOrder = 1;
         if (!snapshot.empty) {
             nextOrder = snapshot.docs[0].data().sort_order + 1;
